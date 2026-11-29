@@ -6,19 +6,36 @@ funcțiile lor să rămână pornite și primul vizitator să nu aștepte un col
 ## Cum funcționează
 
 1. Cere lista site-urilor din cont prin API-ul Netlify (proiectele noi sunt incluse automat).
-2. Pe fiecare site cere o singură pagină: prima pagină sau calea din `SITE_PATHS`
-   (`netlify/functions/warm-sites.mjs`), de exemplu `/login` pentru aplicațiile cu autentificare.
-3. Scrie în log statusul și durata fiecărui răspuns.
+2. Pe fiecare site face o singură cerere: la prima pagină sau la calea din variabila `WARM_PATHS`.
+3. Scrie în log statusul, cine a răspuns și durata fiecărui răspuns.
 
 Nu se autentifică nicăieri, nu păstrează date de acces ale site-urilor și nu deschide linkurile din pagini.
 Fiecare cerere are un parametru unic (`?warm=…`), ca răspunsul să nu vină din cache-ul CDN.
+
+## Ce cale să alegi
+
+Paginile statice (de exemplu un `/login` prerandat) vin din cache-ul durabil sau edge al Netlify și nu pornesc
+funcția site-ului, nici cu parametrul unic. Pune în `WARM_PATHS` căi care ajung la funcție, de exemplu o rută
+API. Un 404 generat de funcția site-ului este tot un ping reușit, așa că nu se mai cere altă pagină în loc.
+
+```json
+{"crm.ymiyba.com":"/api/auth/session","xclipping.ro":"/api/health","facturare.alexjungean.com":"/api/health"}
+```
+
+Fiecare rând din log spune cine a răspuns, după antetul `cache-status`:
+
+- `CACHE (funcția nu a fost atinsă)`: antetul conține `"Netlify Durable"; hit` sau `"Netlify Edge"; hit`; alege altă cale.
+- `funcție`: antetul există și nu arată un hit în cache.
+- `necunoscut (posibil middleware)`: antetul lipsește.
+
+Exemplu: `https://xclipping.ro/api/health -> 404 funcție in 350 ms`
 
 ## Variabile de mediu
 
 | Variabilă | Obligatorie | Rol |
 | --- | --- | --- |
 | `NETLIFY_API_TOKEN` | da | Personal access token Netlify, folosit doar pentru a lista site-urile |
-| `WARM_PATHS` | nu | JSON cu căi pe site, peste cele din `SITE_PATHS`: `{"exemplu.ro":"/login"}` |
+| `WARM_PATHS` | nu | JSON cu calea de cerut pe fiecare site: `{"exemplu.ro":"/api/health"}` |
 | `WARM_EXCLUDE` | nu | Site-uri de sărit, separate prin virgulă |
 | `WARM_PATH` | nu | Calea implicită (altfel `/`) |
 
@@ -27,7 +44,8 @@ Fiecare cerere are un parametru unic (`?warm=…`), ca răspunsul să nu vină d
 1. Netlify → Add new project → Import an existing project → GitHub → acest repository. Setările de build vin din `netlify.toml`.
 2. Netlify → User settings → Applications → Personal access tokens → New access token.
 3. În proiect: Project configuration → Environment variables → `NETLIFY_API_TOKEN` = tokenul.
-4. Deploys → Trigger deploy, apoi Logs → Functions → `warm-sites` → Run now și verifică logul.
+4. Opțional, `WARM_PATHS` cu căile alese (vezi mai sus).
+5. Deploys → Trigger deploy, apoi Logs → Functions → `warm-sites` → Run now și verifică logul.
 
 ## Interval
 

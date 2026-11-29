@@ -5,20 +5,18 @@
  * Environment variables (Site configuration → Environment variables):
  *   NETLIFY_API_TOKEN  required. Personal access token, used only to list the account's sites.
  *   WARM_PATH          optional. Path requested on every site. Default: / (the home page)
- *   WARM_PATHS         optional. JSON with per-host paths; added to, and overriding, SITE_PATHS below
+ *   WARM_PATHS         optional. JSON with per-host paths, e.g. {"xclipping.ro":"/api/health"}
  *   WARM_EXCLUDE       optional. Comma-separated hosts to skip, e.g. old.example.com,test.example.com
  *
- * Exactly one page is requested per site. No login is performed, no credentials are stored and the
+ * Static pages (for example a prerendered /login) are answered from Netlify's durable or edge cache and
+ * never start the site's function. Pick, in WARM_PATHS, paths that reach the function, such as an API
+ * route. A 404 produced by the function still counts as a successful ping.
+ *
+ * Exactly one request is made per site. No login is performed, no credentials are stored and the
  * returned page is never parsed: links in it are not opened. Only an HTTP redirect answered by the site
- * itself is followed. If a custom path does not exist on a site (404), the home page is requested instead.
+ * itself is followed. Each log line says who answered, from the cache-status response header: the cache,
+ * the function, or unknown (no header, possibly middleware).
  */
-
-/** Sites whose page to request is not the home page: apps with a login go straight to the login page. */
-const SITE_PATHS = {
-  "crm.ymiyba.com": "/login",
-  "xclipping.ro": "/login",
-  // facturare.alexjungean.com: the home page is the login form, so the default "/" already covers it.
-};
 
 const API = "https://api.netlify.com/api/v1";
 const PER_PAGE = 100;
@@ -51,18 +49,27 @@ async function request(url) {
   });
   await response.arrayBuffer().catch(() => undefined);
   const landed = new URL(response.url || target);
-  return { status: response.status, ms: Date.now() - started, landed: response.redirected ? ` (redirected to ${landed.host}${landed.pathname})` : "" };
+  return {
+    status: response.status,
+    ms: Date.now() - started,
+    landed: response.redirected ? ` (redirected to ${landed.host}${landed.pathname})` : "",
+    source: answeredBy(response.headers.get("cache-status")),
+  };
+}
+
+/** Reads the cache-status header to tell whether the site's function was reached. */
+function answeredBy(cacheStatus) {
+  if (cacheStatus === null) return "necunoscut (posibil middleware)";
+  if (cacheStatus.includes('"Netlify Durable"; hit') || cacheStatus.includes('"Netlify Edge"; hit')) {
+    return "CACHE (funcția nu a fost atinsă)";
+  }
+  return "funcție";
 }
 
 async function warm(origin, path) {
   try {
-    let result = await request(new URL(path, origin));
-    let used = path;
-    if (result.status === 404 && path !== "/") {
-      result = await request(new URL("/", origin));
-      used = "/ (fallback)";
-    }
-    return `${origin}${used === path ? path : " " + used} -> ${result.status}${result.landed} in ${result.ms} ms`;
+    const result = await request(new URL(path, origin));
+    return `${origin}${path} -> ${result.status} ${result.source}${result.landed} in ${result.ms} ms`;
   } catch (error) {
     return `${origin}${path} -> FAILED: ${error.name === "TimeoutError" ? "timeout" : error.message}`;
   }
@@ -85,7 +92,7 @@ export default async function handler() {
   }
 
   const defaultPath = process.env.WARM_PATH || "/";
-  const pathByHost = { ...SITE_PATHS, ...parseJson(process.env.WARM_PATHS, {}) };
+  const pathByHost = parseJson(process.env.WARM_PATHS, {});
   const excluded = new Set((process.env.WARM_EXCLUDE || "").split(",").map((host) => host.trim().toLowerCase()).filter(Boolean));
   const ownSiteId = process.env.SITE_ID;
 
