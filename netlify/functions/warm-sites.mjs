@@ -1,41 +1,25 @@
 /**
- * Scheduled function: every 4 minutes, requests one URL on every site of this Netlify account so
- * their server functions stay warm (and, where the URL reads from the database, the database stays active).
+ * Scheduled function: every 4 minutes, requests the URLs listed in WARM_PATHS so the server functions
+ * behind them stay warm (and, where the URL reads from the database, the database stays active).
  *
- * Environment variables (Site configuration → Environment variables):
- *   NETLIFY_API_TOKEN  required. Personal access token, used only to list the account's sites.
- *   WARM_PATH          optional. Path requested on every site. Default: / (the home page)
- *   WARM_PATHS         optional. JSON with per-host paths, e.g. {"xclipping.ro":"/api/health"}
- *   WARM_EXCLUDE       optional. Comma-separated hosts to skip, e.g. old.example.com,test.example.com
+ * Environment variable (Project configuration → Environment variables):
+ *   WARM_PATHS  required. JSON object: host → path, or host → list of paths, all requested over https.
+ *               e.g. {"xclipping.ro":"/api/health","alexjungean.com":["/.netlify/functions/contact"]}
  *
- * Static pages (for example a prerendered /login) are answered from Netlify's durable or edge cache and
- * never start the site's function. Pick, in WARM_PATHS, paths that reach the function, such as an API
- * route. A 404 produced by the function still counts as a successful ping.
+ * Only the listed sites are pinged: no Netlify API call, no access token. Static pages (for example a
+ * prerendered /login) are answered from Netlify's durable or edge cache and never start the site's
+ * function, so list paths that reach the function, such as an API route. A 404 or 405 produced by the
+ * function still counts as a successful ping. Each Netlify function is a separate instance: list one
+ * path per function you want warm.
  *
- * Exactly one request is made per site. No login is performed, no credentials are stored and the
+ * One request is made per listed path. No login is performed, no credentials are sent and the
  * returned page is never parsed: links in it are not opened. Only an HTTP redirect answered by the site
  * itself is followed. Each log line says who answered, from the cache-status response header: the cache,
  * the function, or unknown (no header, possibly middleware).
  */
 
-const API = "https://api.netlify.com/api/v1";
-const PER_PAGE = 100;
 const REQUEST_TIMEOUT_MS = 20_000; // scheduled functions are stopped after 30 s
-
-async function listSites(token) {
-  const sites = [];
-  for (let page = 1; page <= 20; page += 1) {
-    const response = await fetch(`${API}/sites?per_page=${PER_PAGE}&page=${page}`, {
-      headers: { Authorization: `Bearer ${token}`, "User-Agent": "site-warmer" },
-      signal: AbortSignal.timeout(8_000),
-    });
-    if (!response.ok) throw new Error(`Netlify API answered ${response.status} when listing sites`);
-    const batch = await response.json();
-    sites.push(...batch);
-    if (batch.length < PER_PAGE) break;
-  }
-  return sites;
-}
+const HOST = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/i;
 
 async function request(url) {
   const started = Date.now();
@@ -75,39 +59,45 @@ async function warm(origin, path) {
   }
 }
 
-function parseJson(value, fallback) {
+/** Reads WARM_PATHS into https targets; invalid entries are reported and skipped. */
+function readTargets(raw) {
+  if (!raw) return { targets: [], problems: ["WARM_PATHS is not set: nothing was warmed"] };
+  let parsed;
   try {
-    return value ? JSON.parse(value) : fallback;
+    parsed = JSON.parse(raw);
   } catch {
-    console.error("WARM_PATHS is not valid JSON; ignoring it");
-    return fallback;
+    return { targets: [], problems: ["WARM_PATHS is not valid JSON: nothing was warmed"] };
   }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return { targets: [], problems: ["WARM_PATHS must be a JSON object of host → path: nothing was warmed"] };
+  }
+  const targets = [];
+  const problems = [];
+  for (const [host, value] of Object.entries(parsed)) {
+    const paths = Array.isArray(value) ? value : [value];
+    if (!HOST.test(host)) {
+      problems.push(`WARM_PATHS: skipped "${host}", not a host name`);
+      continue;
+    }
+    for (const path of paths) {
+      if (typeof path !== "string" || !path.startsWith("/") || path.startsWith("//")) {
+        problems.push(`WARM_PATHS: skipped ${host} → ${JSON.stringify(path)}, a path must start with /`);
+        continue;
+      }
+      targets.push({ origin: `https://${host.toLowerCase()}`, path });
+    }
+  }
+  return { targets, problems };
 }
 
 export default async function handler() {
-  const token = process.env.NETLIFY_API_TOKEN;
-  if (!token) {
-    console.error("NETLIFY_API_TOKEN is not set: nothing was warmed");
-    return;
-  }
-
-  const defaultPath = process.env.WARM_PATH || "/";
-  const pathByHost = parseJson(process.env.WARM_PATHS, {});
-  const excluded = new Set((process.env.WARM_EXCLUDE || "").split(",").map((host) => host.trim().toLowerCase()).filter(Boolean));
-  const ownSiteId = process.env.SITE_ID;
-
-  const sites = await listSites(token);
-  const targets = [];
-  for (const site of sites) {
-    const origin = site.ssl_url || site.url;
-    if (!origin || site.id === ownSiteId) continue; // never pings itself
-    const host = new URL(origin).host.toLowerCase();
-    if (excluded.has(host)) continue;
-    targets.push({ origin: origin.replace(/\/$/, ""), path: pathByHost[host] || defaultPath });
-  }
+  const { targets, problems } = readTargets(process.env.WARM_PATHS);
+  for (const problem of problems) console.error(problem);
+  if (!targets.length) return;
 
   const lines = await Promise.all(targets.map((target) => warm(target.origin, target.path)));
-  console.log(`Warmed ${targets.length} of ${sites.length} sites:\n${lines.join("\n")}`);
+  const sites = new Set(targets.map((target) => target.origin)).size;
+  console.log(`Warmed ${targets.length} paths on ${sites} sites:\n${lines.join("\n")}`);
 }
 
 export const config = { schedule: "*/4 * * * *" };
