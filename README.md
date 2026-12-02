@@ -19,10 +19,9 @@ Obiect JSON: domeniu → cale, sau domeniu → listă de căi.
 
 ```json
 {
-  "crm.ymiyba.com": "/api/auth/session",
-  "xclipping.ro": "/api/health",
-  "facturare.alexjungean.com": "/api/health",
-  "alexjungean.com": ["/.netlify/functions/contact", "/.netlify/functions/project-inquiry"]
+  "app.example.com": "/api/health",
+  "shop.example.com": "/api/auth/session",
+  "example.com": ["/.netlify/functions/contact", "/.netlify/functions/newsletter"]
 }
 ```
 
@@ -45,7 +44,7 @@ Fiecare rând din log spune cine a răspuns, după antetul `cache-status`:
 - `funcție`: antetul există și nu arată un hit în cache.
 - `necunoscut (posibil middleware)`: antetul lipsește.
 
-Exemplu: `https://xclipping.ro/api/health -> 404 funcție in 350 ms`
+Exemplu: `https://app.example.com/api/health -> 404 funcție in 350 ms`
 
 ## Variabile de mediu
 
@@ -70,3 +69,8 @@ nu 4 minute și 50 de secunde. O instanță nefolosită poate fi oprită după a
   simultan sau după un deploy pot apărea cold start-uri.
 - Funcțiile programate sunt oprite după 30 de secunde; fiecare cale are 20 de secunde să răspundă.
 - Fiecare ping consumă compute pe site-ul țintă: listează doar site-urile la care contează pornirea rapidă.
+
+## Licență
+
+[MIT](LICENSE). Poți folosi, modifica și redistribui codul, inclusiv comercial, cu condiția să păstrezi nota de
+copyright din `LICENSE`, care îl menționează pe autor (Alexandru Jungean) și acest repository.

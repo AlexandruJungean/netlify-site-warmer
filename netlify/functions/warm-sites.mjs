@@ -4,7 +4,7 @@
  *
  * Environment variable (Project configuration → Environment variables):
  *   WARM_PATHS  required. JSON object: host → path, or host → list of paths, all requested over https.
- *               e.g. {"xclipping.ro":"/api/health","alexjungean.com":["/.netlify/functions/contact"]}
+ *               e.g. {"app.example.com":"/api/health","example.com":["/.netlify/functions/contact"]}
  *
  * Only the listed sites are pinged: no Netlify API call, no access token. Static pages (for example a
  * prerendered /login) are answered from Netlify's durable or edge cache and never start the site's
